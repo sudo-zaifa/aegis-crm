@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: aegis-crm
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MASTER_KEY
+        generateValue: true   # back this value up: losing it makes encrypted fields unreadable
+      - key: NODE_ENV
+        value: production

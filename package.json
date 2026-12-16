@@ -1,0 +1,31 @@
+{
+  "name": "aegis-crm",
+  "version": "1.0.0",
+  "description": "Privacy-first, AI-native multi-tenant CRM for up to 100 client organisations, with a provider console that enforces processor-only data access.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Muhammad Huzaifa",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"node --watch --no-warnings server/index.js\" \"vite --config web/vite.config.js\"",
+    "build": "vite build --config web/vite.config.js",
+    "start": "node --no-warnings server/index.js",
+    "seed": "node --no-warnings server/seed.js --reset",
+    "test": "node --no-warnings --test tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "helmet": "^8.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.1",
+    "vite": "^6.0.7"
+  }
+}
