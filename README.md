@@ -38,7 +38,16 @@
 
 See [docs/PLAN.md](docs/PLAN.md) for the full plan and legal model, and [SECURITY.md](SECURITY.md) for the threat model.
 
-## Quick start
+## Try it
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sudo-zaifa/aegis-crm)
+
+One click deploys a live copy to your own free Render account using `render.yaml`. Secrets are generated automatically, and demo data loads on first start.
+
+**On Windows:** download the repo (Code → Download ZIP), unzip it, and double-click `start-windows.bat`. It installs, builds and opens http://localhost:8080. Node.js 22.5+ is required.
+**On macOS/Linux:** `./start.sh`
+
+## Quick start (manual)
 
 ```bash
 git clone https://github.com/sudo-zaifa/aegis-crm.git
