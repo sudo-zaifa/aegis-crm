@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Routes, Route, NavLink, useNavigate, Link, useParams, useSearchParams } from 'react-router-dom';
-import { Gauge, Building, ShieldAlert, ScrollText, Scale, Menu, Plus, LifeBuoy, ArrowLeft, Lock } from 'lucide-react';
+import { Gauge, Building, ShieldAlert, ScrollText, Scale, Menu, Plus, LifeBuoy, ArrowLeft, Lock, Database, Sparkles, KeyRound } from 'lucide-react';
 import { papi, session } from '../lib/api.js';
 import { money, date, dateTime, ago, cap } from '../lib/format.js';
 import { useLoad, Loading, ErrorBox, Badge, Modal, Field, useToast, Meter, Empty } from '../components/ui.jsx';
@@ -261,6 +261,35 @@ function Policy() {
   );
 }
 
+function Platform() {
+  const { data: p, loading, error } = useLoad(() => papi.get('/platform'));
+  if (loading) return <Loading />;
+  if (error) return <ErrorBox error={error} />;
+  const ok = (b, yes = 'Set', no = 'Not set') => <Badge kind={b ? 'ok' : 'pending'}>{b ? yes : no}</Badge>;
+  return (
+    <>
+      <div className="page-head"><div><h1>Platform</h1><p>What this deployment is connected to. Connections are set with environment variables on your host, so secrets never pass through the browser or the database.</p></div></div>
+      <div className="cols-even">
+        <section className="panel"><div className="panel-h"><h2><Database size={16} style={{ verticalAlign: -2 }} /> Database</h2>{ok(p.database.kind === 'postgres', 'PostgreSQL', 'SQLite')}</div>
+          <dl className="kv panel-b"><dt>Connected to</dt><dd>{p.database.label}</dd>{p.database.kind === 'postgres' && <><dt>TLS</dt><dd>{p.database.ssl}</dd><dt>Schema</dt><dd><code>{p.database.schema}</code></dd></>}</dl>
+          <div className="panel-b" style={{ paddingTop: 0 }}>
+            {p.database.kind === 'sqlite'
+              ? <div className="alert info" style={{ margin: 0 }}>Running on a local SQLite file. To use Supabase or any PostgreSQL, set <code>DATABASE_URL</code> to its connection string and restart. Tables are created automatically.</div>
+              : <p className="muted" style={{ fontSize: 13, margin: 0 }}>Tables live in a private schema with row-level security on, and Supabase's public <code>anon</code>/<code>authenticated</code> roles have no access.</p>}
+          </div></section>
+        <section className="panel"><div className="panel-h"><h2><Sparkles size={16} style={{ verticalAlign: -2 }} /> AI model</h2>{ok(p.ai.provider !== 'local', cap(p.ai.provider), 'On-server only')}</div>
+          <dl className="kv panel-b"><dt>Provider</dt><dd>{p.ai.provider === 'local' ? 'Built-in engine (no external calls)' : p.ai.provider}</dd><dt>Model</dt><dd>{p.ai.model || 'Default'}</dd><dt>Anthropic key</dt><dd>{ok(p.ai.anthropicKey)}</dd><dt>OpenAI-compatible key</dt><dd>{ok(p.ai.openaiKey)}{p.ai.openaiBaseUrl && <span className="muted"> · {p.ai.openaiBaseUrl}</span>}</dd></dl>
+          <div className="panel-b" style={{ paddingTop: 0 }}><p className="muted" style={{ fontSize: 13, margin: 0 }}>Set <code>ANTHROPIC_API_KEY</code>, or <code>OPENAI_API_KEY</code> with an optional <code>OPENAI_BASE_URL</code> (works with Groq, Together, OpenRouter, Ollama). Each client still chooses in their Privacy Center whether their data may use it, and personal data is redacted first.</p></div></section>
+        <section className="panel"><div className="panel-h"><h2><KeyRound size={16} style={{ verticalAlign: -2 }} /> Secrets</h2></div>
+          <dl className="kv panel-b"><dt>Master key</dt><dd>{ok(p.security.masterKeyFromEnv, 'From environment', 'Auto-generated (dev only)')}</dd><dt>Session secret</dt><dd>{ok(p.security.jwtFromEnv, 'From environment', 'Auto-generated (dev only)')}</dd><dt>Mode</dt><dd>{p.security.production ? 'Production' : 'Development'}</dd></dl>
+          <div className="panel-b" style={{ paddingTop: 0 }}><p className="muted" style={{ fontSize: 13, margin: 0 }}>Back up <code>MASTER_KEY</code> somewhere safe. Without it, encrypted contact data can't be read, even with a database backup.</p></div></section>
+        <section className="panel"><div className="panel-h"><h2>Limits</h2></div>
+          <dl className="kv panel-b"><dt>Workspaces</dt><dd>Up to {p.limits.maxTenants} (<code>MAX_TENANTS</code>)</dd><dt>Support access</dt><dd>Up to {p.limits.supportAccessMaxMin} minutes per grant</dd></dl></section>
+      </div>
+    </>
+  );
+}
+
 function ConsoleShell() {
   const nav = useNavigate();
   const [me, setMe] = useState(null);
@@ -283,6 +312,7 @@ function ConsoleShell() {
           <NavLink to="/console/security"><ShieldAlert size={17} /> Security</NavLink>
           <NavLink to="/console/audit"><ScrollText size={17} /> Audit trail</NavLink>
           <NavLink to="/console/policy"><Scale size={17} /> Data access policy</NavLink>
+          <NavLink to="/console/platform"><Database size={17} /> Platform</NavLink>
         </nav>
         <div className="side-foot"><div className="who">{me.name}</div><div>{me.email}</div><button style={{ marginTop: 6 }} onClick={() => { session.set('console', null); nav('/console/login'); }}>Sign out</button></div>
       </aside>
@@ -296,6 +326,7 @@ function ConsoleShell() {
             <Route path="security" element={<Security />} />
             <Route path="audit" element={<Audit />} />
             <Route path="policy" element={<Policy />} />
+            <Route path="platform" element={<Platform />} />
           </Routes>
         </div>
       </div>

@@ -18,20 +18,20 @@ export function providerFor(tenant) {
   return 'local';
 }
 
-export function assertAiAllowed(tenant) {
+export async function assertAiAllowed(tenant) {
   if (!tenant.ai_enabled) throw new HttpError(403, 'AI features are turned off for this workspace (Privacy Center → AI).');
   const plan = config.plans[tenant.plan] || config.plans.starter;
-  if (monthlyAiUsage(tenant.id) >= plan.aiCredits) throw new HttpError(402, `Monthly AI credit limit reached for the ${plan.label} plan.`);
+  if (await monthlyAiUsage(tenant.id) >= plan.aiCredits) throw new HttpError(402, `Monthly AI credit limit reached for the ${plan.label} plan.`);
 }
 
-export function recordUsage(tenant, userId, feature, provider, { tin = 0, tout = 0, redactions = 0 } = {}) {
-  run('INSERT INTO ai_usage (tenant_id, user_id, feature, provider, tokens_in, tokens_out, redactions, created_at) VALUES (?,?,?,?,?,?,?,?)',
+export async function recordUsage(tenant, userId, feature, provider, { tin = 0, tout = 0, redactions = 0 } = {}) {
+  await run('INSERT INTO ai_usage (tenant_id, user_id, feature, provider, tokens_in, tokens_out, redactions, created_at) VALUES (?,?,?,?,?,?,?,?)',
     tenant.id, userId || null, feature, provider, tin, tout, redactions, now());
 }
 
-export function monthlyAiUsage(tenantId) {
+export async function monthlyAiUsage(tenantId) {
   const start = new Date(); start.setUTCDate(1); start.setUTCHours(0, 0, 0, 0);
-  return one('SELECT COUNT(*) n FROM ai_usage WHERE tenant_id = ? AND created_at >= ?', tenantId, start.toISOString()).n;
+  return (await one('SELECT COUNT(*) n FROM ai_usage WHERE tenant_id = ? AND created_at >= ?', tenantId, start.toISOString())).n;
 }
 
 async function callAnthropic(system, prompt, maxTokens) {
@@ -64,11 +64,11 @@ async function callOpenAI(system, prompt, maxTokens) {
  * implementation used when the tenant is local-only, no model is configured, or the call fails.
  */
 export async function generate({ tenant, userId, feature, entities = [], buildPrompt, fallback, parse, maxTokens = 700 }) {
-  assertAiAllowed(tenant);
+  await assertAiAllowed(tenant);
   const provider = providerFor(tenant);
   if (provider === 'local') {
     const out = await fallback();
-    recordUsage(tenant, userId, feature, 'local');
+    await recordUsage(tenant, userId, feature, 'local');
     return { ...out, _ai: { provider: 'local', redactions: 0, egress: false } };
   }
   // tenant.ai_redaction can be turned off only by owners and is ON by default.
@@ -80,12 +80,12 @@ export async function generate({ tenant, userId, feature, entities = [], buildPr
     const res = await call(SYSTEM, prompt, maxTokens);
     const restored = red.restore(res.text);
     const out = parse ? parse(restored) : { text: restored };
-    recordUsage(tenant, userId, feature, provider, { tin: res.tin, tout: res.tout, redactions: red.count });
+    await recordUsage(tenant, userId, feature, provider, { tin: res.tin, tout: res.tout, redactions: red.count });
     return { ...out, _ai: { provider, redactions: red.count, egress: true, model: config.ai.model || 'default' } };
   } catch (e) {
     console.warn(`[ai] ${provider} failed for ${feature}, using local engine:`, e.message);
     const out = await fallback();
-    recordUsage(tenant, userId, feature, 'local-fallback');
+    await recordUsage(tenant, userId, feature, 'local-fallback');
     return { ...out, _ai: { provider: 'local', fallback: true, redactions: 0, egress: false } };
   }
 }

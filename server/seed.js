@@ -1,6 +1,6 @@
 // Demo data. Run `npm run seed` to reset. All people/companies are fictional.
 import path from 'node:path';
-import { getDb, resetDb, run, id, scoped, one } from './lib/db.js';
+import { initDb, closeDb, resetDb, run, id, scoped, one } from './lib/db.js';
 import { hashPassword, newWrappedDek, unwrapDek, encField, blindIndex } from './lib/crypto.js';
 import { sentiment } from './ai/local.js';
 import { refreshAllInsights } from './lib/insights.js';
@@ -41,17 +41,17 @@ const NOTES = {
   ],
 };
 
-function buildTenant({ name, slug, plan, currency, industry, country, owner, extraUsers = [], companies, nContacts, nDeals, amountScale, status = 'active' }) {
+async function buildTenant({ name, slug, plan, currency, industry, country, owner, extraUsers = [], companies, nContacts, nDeals, amountScale, status = 'active' }) {
   const tid = id('tn');
   const wrapped = newWrappedDek();
-  run(`INSERT INTO tenants (id, name, slug, plan, status, billing_email, industry, country, currency, dek_wrapped, dpa_accepted_at, created_at, suspended_reason)
+  await run(`INSERT INTO tenants (id, name, slug, plan, status, billing_email, industry, country, currency, dek_wrapped, dpa_accepted_at, created_at, suspended_reason)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, tid, name, slug, plan, status, owner.email, industry, country, currency, wrapped, iso(200), iso(210), status === 'suspended' ? 'Invoice overdue (60 days)' : null);
   const db = scoped(tid);
   const dek = unwrapDek(tid, wrapped);
   const pw = hashPassword(DEMO.tenantPassword);
-  const users = [owner, ...extraUsers].map((u, i) => db.insert('users', { id: id('us'), email: u.email, name: u.name, role: u.role, password_hash: pw, created_at: iso(200 - i), last_login: iso(Math.floor(rnd() * 5)) }));
+  const users = await Promise.all([owner, ...extraUsers].map(async (u, i) => await db.insert('users', { id: id('us'), email: u.email, name: u.name, role: u.role, password_hash: pw, created_at: iso(200 - i), last_login: iso(Math.floor(rnd() * 5)) })));
 
-  const cos = companies.map(([cname, domain, ind, size, city]) => db.insert('companies', { id: id('co'), name: cname, domain, industry: ind, size, city, owner_id: pick(users).id, created_at: iso(150), updated_at: iso(20) }));
+  const cos = await Promise.all(companies.map(async ([cname, domain, ind, size, city]) => await db.insert('companies', { id: id('co'), name: cname, domain, industry: ind, size, city, owner_id: pick(users).id, created_at: iso(150), updated_at: iso(20) })));
 
   const contacts = [];
   const usedNames = new Set();
@@ -61,7 +61,7 @@ function buildTenant({ name, slug, plan, currency, industry, country, owner, ext
     const email = `${f}.${l}@${co.domain}`.toLowerCase();
     const status = i < 3 ? 'customer' : pick(['lead', 'lead', 'prospect', 'prospect', 'customer', 'churned']);
     const phone = currency === 'PKR' ? `+92 3${Math.floor(rnd() * 5)}${Math.floor(rnd() * 10)} ${Math.floor(1000000 + rnd() * 8999999)}` : `+1 415 ${Math.floor(200 + rnd() * 700)} ${Math.floor(1000 + rnd() * 8999)}`;
-    contacts.push(db.insert('contacts', {
+    contacts.push(await db.insert('contacts', {
       id: id('ct'), company_id: co.id, first_name: f, last_name: l, email_enc: encField(dek, email), email_bidx: blindIndex(dek, email), phone_enc: encField(dek, phone),
       title: pick(TITLES), status, source: pick(SOURCES), owner_id: pick(users).id, tags: JSON.stringify(rnd() > 0.6 ? [pick(['vip', 'decision-maker', 'renewal', 'enterprise', 'pilot'])] : []),
       consent_marketing: rnd() > 0.4 ? 1 : 0, consent_at: iso(100), created_at: iso(120 - i), updated_at: iso(Math.floor(rnd() * 30)),
@@ -78,10 +78,10 @@ function buildTenant({ name, slug, plan, currency, industry, country, owner, ext
       const type = pick(['call', 'email', 'meeting', 'note']);
       const body = pick(NOTES[k === 0 ? mood : pick(['neutral', mood])]);
       const at = iso(days, 9 + Math.floor(rnd() * 8));
-      db.insert('activities', { id: id('ac'), type, subject: { call: 'Call', email: 'Email exchange', meeting: 'Meeting', note: 'Note' }[type] + ` with ${c.first_name}`, body_enc: encField(dek, body), contact_id: c.id, sentiment: sentiment(body), user_id: c.owner_id, occurred_at: at, created_at: at });
+      await db.insert('activities', { id: id('ac'), type, subject: { call: 'Call', email: 'Email exchange', meeting: 'Meeting', note: 'Note' }[type] + ` with ${c.first_name}`, body_enc: encField(dek, body), contact_id: c.id, sentiment: sentiment(body), user_id: c.owner_id, occurred_at: at, created_at: at });
       if (!last || at > last) last = at;
     }
-    db.update('contacts', c.id, { last_contacted_at: last });
+    await db.update('contacts', c.id, { last_contacted_at: last });
   }
 
   // Deals
@@ -91,61 +91,63 @@ function buildTenant({ name, slug, plan, currency, industry, country, owner, ext
     const stage = i < 3 ? 'won' : pick(['qualification', 'discovery', 'discovery', 'proposal', 'proposal', 'negotiation', 'won', 'lost']);
     const amount = Math.round((0.5 + rnd() * 4.5) * amountScale / 100) * 100;
     const closeIn = stage === 'won' || stage === 'lost' ? -Math.floor(rnd() * 150) : Math.floor(rnd() * 75) - 12;
-    const d = db.insert('deals', {
+    const d = await db.insert('deals', {
       id: id('dl'), title: `${pick(PRODUCTS[currency] || PRODUCTS.USD)} — ${cos.find((x) => x.id === c.company_id).name}`, contact_id: c.id, company_id: c.company_id,
       amount, stage, close_date: iso(-closeIn), owner_id: c.owner_id, created_at: iso(90), updated_at: iso(Math.floor(rnd() * 20)),
       closed_at: ['won', 'lost'].includes(stage) ? iso(Math.floor(rnd() * 150)) : null,
     });
     if (!['won', 'lost'].includes(stage) && rnd() > 0.35) {
-      db.insert('tasks', { id: id('tk'), title: pick(['Send revised proposal', 'Book technical walkthrough', 'Confirm budget with CFO', 'Share case study', 'Follow up on contract', 'Schedule site survey']), due_date: iso(Math.floor(rnd() * 14) - 5, 17), priority: pick(['low', 'medium', 'high']), status: 'open', contact_id: c.id, deal_id: d.id, assignee_id: c.owner_id, source: 'manual', created_at: iso(10) });
+      await db.insert('tasks', { id: id('tk'), title: pick(['Send revised proposal', 'Book technical walkthrough', 'Confirm budget with CFO', 'Share case study', 'Follow up on contract', 'Schedule site survey']), due_date: iso(Math.floor(rnd() * 14) - 5, 17), priority: pick(['low', 'medium', 'high']), status: 'open', contact_id: c.id, deal_id: d.id, assignee_id: c.owner_id, source: 'manual', created_at: iso(10) });
     }
   }
-  for (let i = 0; i < 4; i++) db.insert('tasks', { id: id('tk'), title: pick(['Update account plan', 'Clean up duplicate contacts', 'Prepare monthly pipeline review', 'Call back about renewal']), due_date: iso(-i * 3, 17), priority: 'medium', status: i === 3 ? 'done' : 'open', assignee_id: users[0].id, created_at: iso(5) });
+  for (let i = 0; i < 4; i++) await db.insert('tasks', { id: id('tk'), title: pick(['Update account plan', 'Clean up duplicate contacts', 'Prepare monthly pipeline review', 'Call back about renewal']), due_date: iso(-i * 3, 17), priority: 'medium', status: i === 3 ? 'done' : 'open', assignee_id: users[0].id, created_at: iso(5) });
 
-  refreshAllInsights(db, dek);
-  run("INSERT INTO audit_logs (tenant_id, actor_type, actor_label, action, created_at) VALUES (?,?,?,?,?)", tid, 'system', 'seed', 'workspace.created', iso(210));
+  await refreshAllInsights(db, dek);
+  await run("INSERT INTO audit_logs (tenant_id, actor_type, actor_label, action, created_at) VALUES (?,?,?,?,?)", tid, 'system', 'seed', 'workspace.created', iso(210));
   // AI usage + security telemetry history
-  for (let i = 0; i < 40; i++) run('INSERT INTO ai_usage (tenant_id, user_id, feature, provider, created_at) VALUES (?,?,?,?,?)', tid, pick(users).id, pick(['copilot', 'summarize', 'draft_email', 'contact_brief', 'nl_search']), 'local', iso(Math.floor(rnd() * 14)));
-  for (let i = 0; i < 25; i++) run('INSERT INTO security_events (tenant_id, realm, type, ip, created_at) VALUES (?,?,?,?,?)', tid, 'tenant', rnd() > 0.15 ? 'login_success' : 'login_failed', `39.${Math.floor(rnd() * 255)}.${Math.floor(rnd() * 255)}.${Math.floor(rnd() * 255)}`, iso(Math.floor(rnd() * 13)));
+  for (let i = 0; i < 40; i++) await run('INSERT INTO ai_usage (tenant_id, user_id, feature, provider, created_at) VALUES (?,?,?,?,?)', tid, pick(users).id, pick(['copilot', 'summarize', 'draft_email', 'contact_brief', 'nl_search']), 'local', iso(Math.floor(rnd() * 14)));
+  for (let i = 0; i < 25; i++) await run('INSERT INTO security_events (tenant_id, realm, type, ip, created_at) VALUES (?,?,?,?,?)', tid, 'tenant', rnd() > 0.15 ? 'login_success' : 'login_failed', `39.${Math.floor(rnd() * 255)}.${Math.floor(rnd() * 255)}.${Math.floor(rnd() * 255)}`, iso(Math.floor(rnd() * 13)));
   return tid;
 }
 
 export async function seed({ reset = false } = {}) {
-  if (reset) resetDb(); else getDb();
-  if (one('SELECT 1 FROM provider_admins LIMIT 1')) return;
-  run('INSERT INTO provider_admins (id, email, name, password_hash, created_at) VALUES (?,?,?,?,?)', id('pa'), DEMO.provider.email, 'Platform Admin', hashPassword(DEMO.provider.password), new Date().toISOString());
+  await initDb();
+  if (reset) await resetDb();
+  if (await one('SELECT 1 FROM provider_admins LIMIT 1')) return;
+  await run('INSERT INTO provider_admins (id, email, name, password_hash, created_at) VALUES (?,?,?,?,?)', id('pa'), DEMO.provider.email, 'Platform Admin', hashPassword(DEMO.provider.password), new Date().toISOString());
 
-  const margalla = buildTenant({
+  const margalla = await buildTenant({
     name: 'Margalla Solar', slug: 'margalla', plan: 'growth', currency: 'PKR', industry: 'Renewable Energy', country: 'Pakistan', amountScale: 1_800_000,
     owner: { email: 'sara@margalla.demo', name: 'Sara Malik', role: 'owner' },
     extraUsers: [{ email: 'ahmed@margalla.demo', name: 'Ahmed Raza', role: 'manager' }, { email: 'hina@margalla.demo', name: 'Hina Javed', role: 'sales' }, { email: 'viewer@margalla.demo', name: 'Audit Viewer', role: 'viewer' }],
     companies: [['Potohar Textiles', 'potohartextiles.pk', 'Manufacturing', '501-1000', 'Rawalpindi'], ['Blue Area Towers', 'blueareatowers.pk', 'Real Estate', '51-200', 'Islamabad'], ['Kohsar Foods', 'kohsarfoods.pk', 'FMCG', '201-500', 'Lahore'], ['Faisal Cold Chain', 'faisalcold.pk', 'Logistics', '51-200', 'Faisalabad'], ['Capital Hospitals', 'capitalhospitals.pk', 'Healthcare', '1000+', 'Islamabad'], ['Rawal Schools Network', 'rawalschools.edu.pk', 'Education', '201-500', 'Rawalpindi'], ['Sialkot Sports Co', 'sialkotsports.pk', 'Manufacturing', '201-500', 'Sialkot'], ['Hilltop Resorts', 'hilltopresorts.pk', 'Hospitality', '51-200', 'Murree']],
     nContacts: 32, nDeals: 22,
   });
-  buildTenant({
+  await buildTenant({
     name: 'Nimbus Analytics', slug: 'nimbus', plan: 'enterprise', currency: 'USD', industry: 'SaaS', country: 'United Kingdom', amountScale: 24_000,
     owner: { email: 'owner@nimbus.demo', name: 'Laura Bennett', role: 'owner' }, extraUsers: [{ email: 'rep@nimbus.demo', name: 'Marcus Novak', role: 'sales' }],
     companies: [['Brightline Retail', 'brightline.co.uk', 'Retail', '1000+', 'London'], ['Harbor Insurance', 'harborins.com', 'Insurance', '501-1000', 'Leeds'], ['Vela Mobility', 'velamobility.io', 'Transport', '51-200', 'Berlin'], ['Orchid Health', 'orchidhealth.com', 'Healthcare', '201-500', 'Dublin']],
     nContacts: 18, nDeals: 12,
   });
-  buildTenant({
+  await buildTenant({
     name: 'Indus Freight', slug: 'indus', plan: 'starter', currency: 'USD', industry: 'Logistics', country: 'Pakistan', amountScale: 8_000,
     owner: { email: 'owner@indus.demo', name: 'Kamran Shah', role: 'owner' },
     companies: [['Karachi Port Traders', 'kpt-traders.com', 'Trading', '51-200', 'Karachi'], ['Gwadar Marine', 'gwadarmarine.com', 'Shipping', '201-500', 'Gwadar']],
     nContacts: 8, nDeals: 5,
   });
-  buildTenant({
+  await buildTenant({
     name: 'Saffron Hospitality', slug: 'saffron', plan: 'starter', currency: 'AED', industry: 'Hospitality', country: 'UAE', amountScale: 15_000, status: 'suspended',
     owner: { email: 'owner@saffron.demo', name: 'Aisha Haddad', role: 'owner' },
     companies: [['Marina Suites', 'marinasuites.ae', 'Hospitality', '51-200', 'Dubai']], nContacts: 4, nDeals: 2,
   });
 
   // A pending provider support request for the demo
-  run("INSERT INTO support_access (id, tenant_id, requested_by, requested_by_label, reason, duration_min, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+  await run("INSERT INTO support_access (id, tenant_id, requested_by, requested_by_label, reason, duration_min, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
     id('sa'), margalla, 'seed', DEMO.provider.email, 'Investigating a reported issue with the pipeline board not saving stage changes (ticket #1042).', 60, 'pending', new Date().toISOString());
   console.log(`Seeded demo data.\n  Provider console: ${DEMO.provider.email} / ${DEMO.provider.password}\n  Client app: workspace "margalla", sara@margalla.demo / ${DEMO.tenantPassword}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
   await seed({ reset: process.argv.includes('--reset') });
+  await closeDb();
 }

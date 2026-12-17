@@ -9,5 +9,7 @@ services:
         generateValue: true
       - key: MASTER_KEY
         generateValue: true   # back this value up: losing it makes encrypted fields unreadable
+      - key: DATABASE_URL
+        sync: false   # optional: paste your Supabase "Session pooler" URI so data survives redeploys
       - key: NODE_ENV
         value: production

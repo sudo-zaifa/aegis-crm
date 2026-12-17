@@ -32,6 +32,12 @@ export const config = {
   isProd,
   port: Number(process.env.PORT || 8080),
   dbPath: process.env.DATABASE_PATH || path.join(ROOT, 'data', 'aegis.db'),
+  // Set DATABASE_URL to a postgres:// URL (Supabase, Neon, Railway, RDS…) to use PostgreSQL.
+  databaseUrl: /^postgres(ql)?:\/\//.test(process.env.DATABASE_URL || '') ? process.env.DATABASE_URL : '',
+  dbSchema: process.env.DATABASE_SCHEMA || 'aegis',
+  dbSsl: (process.env.DATABASE_SSL || (/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL || '') ? 'off' : 'require')).toLowerCase(),
+  dbSslCa: process.env.DATABASE_SSL_CA || '',
+  dbPoolMax: Number(process.env.DATABASE_POOL_MAX || 10),
   jwtSecret: secret('JWT_SECRET'),
   // Master key-encryption key (KEK). Wraps each tenant's data-encryption key (DEK).
   masterKey: (() => {

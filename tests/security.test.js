@@ -7,6 +7,9 @@ import fs from 'node:fs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aegis-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
+// Run the same suite against Postgres with: TEST_DATABASE_URL=postgres://… npm test
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || '';
+process.env.DATABASE_SCHEMA = process.env.TEST_DATABASE_SCHEMA || 'aegis_test';
 process.env.JWT_SECRET = 'test-secret-'.padEnd(48, 'x');
 process.env.MASTER_KEY = Buffer.alloc(32, 7).toString('base64');
 process.env.MAX_TENANTS = '6';
@@ -14,16 +17,17 @@ process.env.AI_PROVIDER = 'local';
 
 const { createApp } = await import('../server/index.js');
 const { seed, DEMO } = await import('../server/seed.js');
-const { all, one, run } = await import('../server/lib/db.js');
+const { all, one, run, closeDb, dbInfo } = await import('../server/lib/db.js');
 const { createRedactor } = await import('../server/ai/redact.js');
 
 let server, base;
 before(async () => {
   await seed({ reset: true });
+  console.log(`# database: ${dbInfo().label}`);
   server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}/api`;
 });
-after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+after(async () => { server.close(); await closeDb(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 async function call(method, p, { token, body } = {}) {
   const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -61,10 +65,10 @@ test('encryption at rest: emails, phones and notes are not stored in plaintext',
   const t = await login('margalla', 'sara@margalla.demo');
   const c = (await call('POST', '/contacts', { token: t, body: { first_name: 'Cipher', email: 'cipher.test@secret.pk', phone: '+92 300 7654321' } })).body;
   await call('POST', '/activities', { token: t, body: { contact_id: c.id, type: 'note', body: 'Confidential pricing discussed: 12% discount' } });
-  const row = one('SELECT * FROM contacts WHERE id = ?', c.id);
+  const row = await one('SELECT * FROM contacts WHERE id = ?', c.id);
   assert.ok(!JSON.stringify(row).includes('cipher.test@secret.pk'));
   assert.ok(!JSON.stringify(row).includes('7654321'));
-  const act = one('SELECT body_enc FROM activities WHERE contact_id = ?', c.id);
+  const act = await one('SELECT body_enc FROM activities WHERE contact_id = ?', c.id);
   assert.ok(act.body_enc.startsWith('v1:') && !act.body_enc.includes('discount'));
   const back = (await call('GET', `/contacts/${c.id}`, { token: t })).body;
   assert.equal(back.email, 'cipher.test@secret.pk');
@@ -80,7 +84,12 @@ test('provider console never returns tenant CRM content', async () => {
   const secrets = contacts.slice(0, 10).flatMap((c) => [c.email, c.phone, c.name]).filter((s) => s && s.length > 4);
   const tenants = (await call('GET', '/provider/tenants', { token: p })).body;
   const dumps = [JSON.stringify(tenants), JSON.stringify((await call('GET', '/provider/overview', { token: p })).body)];
-  for (const tn of tenants) dumps.push(JSON.stringify((await call('GET', `/provider/tenants/${tn.id}`, { token: p })).body));
+  for (const tn of tenants) {
+    const r = await call('GET', `/provider/tenants/${tn.id}`, { token: p });
+    assert.equal(r.status, 200, `tenant detail failed: ${r.body.error}`);
+    dumps.push(JSON.stringify(r.body));
+  }
+  for (const route of ['/provider/security', '/provider/data-policy']) assert.equal((await call('GET', route, { token: p })).status, 200, route);
   dumps.push(JSON.stringify((await call('GET', '/provider/audit', { token: p })).body));
   for (const s of secrets) for (const d of dumps) assert.ok(!d.includes(s), `provider response leaked ${s}`);
   // tenant tokens cannot use provider routes and vice versa
@@ -112,7 +121,7 @@ test('brute force: account locks after 5 failed attempts', async () => {
   for (let i = 0; i < 5; i++) await call('POST', '/auth/login', { body: { workspace: 'indus', email: 'owner@indus.demo', password: 'wrong' } });
   const r = await call('POST', '/auth/login', { body: { workspace: 'indus', email: 'owner@indus.demo', password: DEMO.tenantPassword } });
   assert.equal(r.status, 423);
-  run('UPDATE users SET locked_until = NULL WHERE email = ?', 'owner@indus.demo');
+  await run('UPDATE users SET locked_until = NULL WHERE email = ?', 'owner@indus.demo');
 });
 
 test('suspended workspaces cannot sign in', async () => {
@@ -157,8 +166,8 @@ test('right to erasure removes the contact and their notes, keeps an evidence re
   const c = (await call('POST', '/contacts', { token: t, body: { first_name: 'Erase', last_name: 'Me', email: 'erase.me@x.pk' } })).body;
   await call('POST', '/activities', { token: t, body: { contact_id: c.id, body: 'private note' } });
   assert.equal((await call('POST', `/workspace/dsr/erase/${c.id}`, { token: t })).status, 200);
-  assert.equal(one('SELECT COUNT(*) n FROM contacts WHERE id = ?', c.id).n, 0);
-  assert.equal(one('SELECT COUNT(*) n FROM activities WHERE contact_id = ?', c.id).n, 0);
+  assert.equal((await one('SELECT COUNT(*) n FROM contacts WHERE id = ?', c.id)).n, 0);
+  assert.equal((await one('SELECT COUNT(*) n FROM activities WHERE contact_id = ?', c.id)).n, 0);
   const reqs = (await call('GET', '/workspace/privacy-requests', { token: t })).body;
   assert.ok(reqs.some((r) => r.subject_label === 'Erase M. (erased)'));
 });
@@ -173,9 +182,23 @@ test('provisioning respects the tenant cap, and deletion crypto-shreds', async (
   assert.ok(tok);
   assert.equal((await call('DELETE', `/provider/tenants/${first.body.id}`, { token: p, body: { confirm: 'wrong' } })).status, 400);
   assert.equal((await call('DELETE', `/provider/tenants/${first.body.id}`, { token: p, body: { confirm: 'cap-test-1' } })).status, 200);
-  const row = one('SELECT dek_wrapped, deleted_at FROM tenants WHERE id = ?', first.body.id);
+  const row = await one('SELECT dek_wrapped, deleted_at FROM tenants WHERE id = ?', first.body.id);
   assert.equal(row.dek_wrapped, null);
   assert.ok(row.deleted_at);
-  assert.equal(all('SELECT * FROM users WHERE tenant_id = ?', first.body.id).length, 0);
+  assert.equal((await all('SELECT * FROM users WHERE tenant_id = ?', first.body.id)).length, 0);
   assert.equal((await call('GET', '/contacts', { token: tok })).status, 401);
+});
+
+test('partial updates only change the fields sent (pipeline drag, contact status)', async () => {
+  const t = await login('margalla', 'sara@margalla.demo');
+  const deal = (await call('GET', '/deals', { token: t })).body.find((d) => !['won', 'lost'].includes(d.stage));
+  const moved = await call('PATCH', `/deals/${deal.id}`, { token: t, body: { stage: 'negotiation' } });
+  assert.equal(moved.status, 200, moved.body.error);
+  assert.equal(moved.body.title, deal.title);
+  const c = (await call('POST', '/contacts', { token: t, body: { first_name: 'Partial', last_name: 'Update', title: 'CFO', email: 'partial.update@x.pk' } })).body;
+  const r = await call('PATCH', `/contacts/${c.id}`, { token: t, body: { status: 'customer' } });
+  assert.equal(r.status, 200, r.body.error);
+  assert.deepEqual([r.body.first_name, r.body.last_name, r.body.title, r.body.email, r.body.status], ['Partial', 'Update', 'CFO', 'partial.update@x.pk', 'customer']);
+  assert.equal((await call('GET', '/tasks', { token: t })).status, 200);
+  assert.equal((await call('GET', '/provider/audit', { token: await plogin() })).status, 200);
 });

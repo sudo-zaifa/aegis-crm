@@ -2,7 +2,7 @@
 
 **A privacy-first, AI-native, multi-tenant CRM.** One provider can run it for up to 100 client companies. Each client gets an isolated, encrypted workspace with built-in AI. The provider console shows account metadata and usage, and never the clients' customer records.
 
-![Node](https://img.shields.io/badge/node-%E2%89%A522.5-1F7A6D) ![Tests](https://img.shields.io/badge/security%20tests-12%20passing-1F7A6D) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![Node](https://img.shields.io/badge/node-%E2%89%A522.5-1F7A6D) ![Tests](https://img.shields.io/badge/tests-13%20passing%20on%20SQLite%20%2B%20Postgres-1F7A6D) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 ## Features
 
@@ -69,6 +69,16 @@ Development with hot reload: `npm run dev` (API on :8080, web on :5173).
 
 Change these before any real use: set `PROVIDER_ADMIN_PASSWORD` and `DEMO_PASSWORD`, or reseed with your own data.
 
+## Database: SQLite or Supabase/PostgreSQL
+
+SQLite works out of the box. To use **Supabase** (or Neon, Railway, RDS, or any Postgres), set one variable:
+
+```bash
+DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+```
+
+The app creates its tables in a private `aegis` schema, turns on row-level security, and locks out Supabase's public API roles. Full guide: **[docs/DATABASE.md](docs/DATABASE.md)**. The provider console's **Platform** page shows what's connected.
+
 ## Configuration
 
 Copy `.env.example` to `.env`.
@@ -77,6 +87,7 @@ Copy `.env.example` to `.env`.
 |---|---|
 | `JWT_SECRET` | Session signing secret (required in production) |
 | `MASTER_KEY` | 32-byte base64 key-encryption key (required in production; keep it in a secrets manager) |
+| `DATABASE_URL` | Postgres/Supabase connection string (optional; SQLite is used when unset). See [docs/DATABASE.md](docs/DATABASE.md) |
 | `DATABASE_PATH` | SQLite file location (use a persistent volume) |
 | `MAX_TENANTS` | Workspace cap (default 100) |
 | `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (+ `OPENAI_BASE_URL`) | Optional external model; without one, AI runs fully on the server |
@@ -85,10 +96,11 @@ Copy `.env.example` to `.env`.
 ## Tests
 
 ```bash
-npm test
+npm test                                            # SQLite
+TEST_DATABASE_URL=postgres://… npm test             # PostgreSQL / Supabase
 ```
 
-The 12 end-to-end tests cover cross-tenant access, RBAC, encryption at rest, provider data boundaries, the support-access lifecycle, lockout, suspension, redaction, the AI features, the AI kill switch, right to erasure, and tenant cap plus crypto-shredding.
+The 13 end-to-end tests run on both databases in CI. They cover cross-tenant access, RBAC, encryption at rest, provider data boundaries, the support-access lifecycle, lockout, suspension, redaction, the AI features, the AI kill switch, right to erasure, and tenant cap plus crypto-shredding, and partial updates.
 
 ## Deploy
 
@@ -98,7 +110,7 @@ The 12 end-to-end tests cover cross-tenant access, RBAC, encryption at rest, pro
 
 ## Tech
 
-Node.js 22 (Express, built-in `node:sqlite`), React 18 + Vite, hand-built SVG charts. Only two runtime dependencies (`express`, `helmet`).
+Node.js 22 (Express), SQLite via built-in `node:sqlite` or PostgreSQL via `pg`, React 18 + Vite, hand-built SVG charts. Three runtime dependencies (`express`, `helmet`, `pg`).
 
 ## License
 

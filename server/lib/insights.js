@@ -40,42 +40,42 @@ export function serializeDeal(d, { contacts, companies } = {}) {
   };
 }
 
-export function rescoreContact(db, dek, contactId) {
-  const c = db.get('contacts', contactId);
+export async function rescoreContact(db, dek, contactId) {
+  const c = await db.get('contacts', contactId);
   if (!c) return null;
-  const acts = db.list('activities', 'contact_id = ?', [contactId], 'ORDER BY occurred_at DESC LIMIT 50')
+  const acts = (await db.list('activities', 'contact_id = ?', [contactId], 'ORDER BY occurred_at DESC LIMIT 50'))
     .map((a) => ({ ...a, body: decField(dek, a.body_enc) }));
-  const deals = db.list('deals', 'contact_id = ?', [contactId]);
-  const company = c.company_id ? db.get('companies', c.company_id) : null;
+  const deals = await db.list('deals', 'contact_id = ?', [contactId]);
+  const company = c.company_id ? await db.get('companies', c.company_id) : null;
   const res = scoreLead({ contact: c, email: decField(dek, c.email_enc), activities: acts, deals, company });
-  db.update('contacts', contactId, { lead_score: res.score, score_reasons: JSON.stringify(res.reasons.slice(0, 6)) });
+  await db.update('contacts', contactId, { lead_score: res.score, score_reasons: JSON.stringify(res.reasons.slice(0, 6)) });
   return res;
 }
 
-export function reassessDeal(db, dek, dealId) {
-  const d = db.get('deals', dealId);
+export async function reassessDeal(db, dek, dealId) {
+  const d = await db.get('deals', dealId);
   if (!d) return null;
-  const acts = db.query(
+  const acts = (await db.query(
     'SELECT * FROM activities WHERE tenant_id = ? AND (deal_id = ? OR (contact_id = ? AND contact_id IS NOT NULL)) ORDER BY occurred_at DESC LIMIT 20',
-    dealId, d.contact_id || '__none__').map((a) => ({ ...a, body: decField(dek, a.body_enc) }));
-  const openTasks = db.list('tasks', "deal_id = ? AND status = 'open'", [dealId]);
+    dealId, d.contact_id || '__none__')).map((a) => ({ ...a, body: decField(dek, a.body_enc) }));
+  const openTasks = await db.list('tasks', "deal_id = ? AND status = 'open'", [dealId]);
   const res = assessDeal({ deal: d, activities: acts, openTasks });
-  db.update('deals', dealId, { probability: res.probability, ai_risk: JSON.stringify({ level: res.risk, reasons: res.reasons }), ai_next_action: res.nextAction });
+  await db.update('deals', dealId, { probability: res.probability, ai_risk: JSON.stringify({ level: res.risk, reasons: res.reasons }), ai_next_action: res.nextAction });
   return res;
 }
 
-export function refreshAllInsights(db, dek) {
-  for (const c of db.list('contacts')) rescoreContact(db, dek, c.id);
-  for (const d of db.list('deals')) reassessDeal(db, dek, d.id);
+export async function refreshAllInsights(db, dek) {
+  for (const c of await db.list('contacts')) await rescoreContact(db, dek, c.id);
+  for (const d of await db.list('deals')) await reassessDeal(db, dek, d.id);
 }
 
 // Snapshot used by the dashboard and Copilot.
-export function buildSnapshot(db, dek, tenant) {
-  const companies = new Map(db.list('companies').map((c) => [c.id, c]));
-  const contacts = db.list('contacts');
+export async function buildSnapshot(db, dek, tenant) {
+  const companies = new Map((await db.list('companies')).map((c) => [c.id, c]));
+  const contacts = await db.list('contacts');
   const cmap = new Map(contacts.map((c) => [c.id, c]));
-  const deals = db.list('deals');
-  const tasks = db.list('tasks', "status = 'open'", [], 'ORDER BY due_date IS NULL, due_date');
+  const deals = await db.list('deals');
+  const tasks = await db.list('tasks', "status = 'open'", [], 'ORDER BY due_date IS NULL, due_date');
   const nowMs = Date.now();
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
 
